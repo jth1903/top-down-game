@@ -18,6 +18,7 @@ YELLOW = (255, 230, 0)
 WHITE  = (255, 255, 255)
 GREEN  = (0,   200, 80)
 DARK   = (20,  20,  20)
+ORANGE = (255, 140, 0)
 
 # --- Settings ---
 PLAYER_SPEED  = 300
@@ -173,7 +174,7 @@ class Enemy:
     STATE_CHASE = "chase"
 
 
-    def __init__(self, x, y, patrol_axis, patrol_min, patrol_max):
+    def __init__(self, x, y, patrol_axis, patrol_min, patrol_max, wall_rects):
         self.x = float(x)
         self.y = float(y)
         self.width = 40
@@ -184,6 +185,7 @@ class Enemy:
         self.patrol_max  = patrol_max
         self.direction   = 1
         self.alive       = True
+        self.wall_rects  = wall_rects # store a reference
 
         # AI
         self.state = Enemy.STATE_PATROL
@@ -208,23 +210,6 @@ class Enemy:
         else:
             self._patrol(dt)
 
-        if self.patrol_axis == "x":
-            self.x += self.speed * self.direction * dt
-            if self.x >= self.patrol_max:
-                self.x = self.patrol_max
-                self.direction = -1
-            elif self.x <= self.patrol_min:
-                self.x = self.patrol_min
-                self.direction = 1
-        else:
-            self.y += self.speed * self.direction * dt
-            if self.y >= self.patrol_max:
-                self.y = self.patrol_max
-                self.direction = -1
-            elif self.y <= self.patrol_min:
-                self.y = self.patrol_min
-                self.direction = 1
-
     def _patrol(self, dt):
         if self.patrol_axis == "x":
             self.x += self.speed * self.direction * dt
@@ -246,16 +231,37 @@ class Enemy:
     def _chase(self, dt, dx, dy, distance):
         if distance == 0:
             return
-        # Normalize the direction vector then apply chase speed
-        self.x += (dx / distance) * self.chase_speed * dt
-        self.y += (dy / distance) * self.chase_speed * dt
+        
+        # Normalize direction
+        move_x = (dx / distance) * self.chase_speed * dt
+        move_y = (dy / distance) * self.chase_speed * dt
+
+        # --- X axis ---
+        self.x += move_x
+        for wall in self.wall_rects:
+            enemy_rect = self.get_rect()
+            if enemy_rect.colliderect(wall):
+                if move_x > 0:
+                    self.x = wall.top - self.height
+                elif move_x < 0:
+                    self.x = wall.right
+        
+        # --- Y axis ---
+        self.y += move_y
+        for wall in self.wall_rects:
+            enemy_rect = self.get_rect()
+            if enemy_rect.colliderect(wall):
+                if move_y > 0:
+                    self.y = wall.top - self.height
+                elif move_y < 0:
+                    self.y = wall.bottom
 
     def get_rect(self):
         return pygame.Rect(self.x, self.y, self.width, self.height)
 
     def draw(self, screen):
-        color = (255, 140, 0) if self.state == Enemy.STATE_CHASE else RED
-        pygame.draw.rect(screen, RED, self.get_rect())
+        color = ORANGE if self.state == Enemy.STATE_CHASE else RED
+        pygame.draw.rect(screen, color, self.get_rect())
 
 
 class Bullet:
@@ -289,7 +295,7 @@ class Bullet:
         pygame.draw.circle(screen, YELLOW, (int(self.x), int(self.y)), 5)
 
 
-def draw_overlay(screen, title, subtitle, title_color):
+def draw_overlay(screen, title, subtitle, title_color, score=None):
     """Draw a semi-transparent overlay with a title and subtitle."""
     overlay = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
     overlay.fill((0, 0, 0, 180))
@@ -297,6 +303,7 @@ def draw_overlay(screen, title, subtitle, title_color):
 
     font_big   = pygame.font.SysFont(None, 90)
     font_small = pygame.font.SysFont(None, 40)
+    font_medium = pygame.font.SysFont(None, 52)
 
     title_surf = font_big.render(title, True, title_color)
     sub_surf   = font_small.render(subtitle, True, WHITE)
@@ -304,10 +311,16 @@ def draw_overlay(screen, title, subtitle, title_color):
     screen.blit(title_surf, title_surf.get_rect(center=(SCREEN_WIDTH // 2, SCREEN_HEIGHT // 2 - 40)))
     screen.blit(sub_surf,   sub_surf.get_rect(center=(SCREEN_WIDTH // 2, SCREEN_HEIGHT // 2 + 40)))
 
-def draw_hud(screen, player):
+    if score is not None:
+        score_surf = font_medium.render(f"Score: {score}", True, YELLOW)
+        screen.blit(score_surf, score_surf.get_rect(center=(SCREEN_WIDTH // 2, SCREEN_HEIGHT // 2)))
+
+def draw_hud(screen, player, high_score, score, enemy_count):
     """Draw hearts in the top left corner."""
     heart_size   = 28
     heart_margin = 8
+    
+    # Hearts
     for i in range(player.max_health):
         x = 16 + i * (heart_size + heart_margin)
         y = 16
@@ -328,18 +341,33 @@ def draw_hud(screen, player):
         bar_width = int((player.invincible_timer / player.invincible_duration) * 120)
         pygame.draw.rect(screen, GRAY, (16, 52, 120, 8))
         pygame.draw.rect(screen, YELLOW, (16, 52, bar_width, 8))
+        
+    font = pygame.font.SysFont(None, 36)
+    
+    # Score
+    score_surf = font.render(f"Score: {score}", True, WHITE)
+    screen.blit(score_surf, (16, 68))
+    
+    # High score
+    hi_surf = font.render(f"Best: {high_score}", True, YELLOW)
+    screen.blit(hi_surf, (16, 100))
+    
+    # enemy count - top right
+    enemy_surf = font.render(f"Enimies: {enemy_count}", True, RED)
+    screen.blit(enemy_surf, (SCREEN_WIDTH - enemy_surf.get_width() - 16, 16))
 
-def reset_game():
+def reset_game(wall_rects):
     """Create and return fresh game objects."""
     player  = Player(TILE_SIZE * 9, TILE_SIZE * 7)
     bullets = []
     enemies = [
-        Enemy(TILE_SIZE * 2,  TILE_SIZE * 2,  "x", TILE_SIZE * 1,  TILE_SIZE * 6),
-        Enemy(TILE_SIZE * 10, TILE_SIZE * 2,  "x", TILE_SIZE * 7,  TILE_SIZE * 17),
-        Enemy(TILE_SIZE * 17, TILE_SIZE * 4,  "y", TILE_SIZE * 1,  TILE_SIZE * 14),
-        Enemy(TILE_SIZE * 5,  TILE_SIZE * 10, "x", TILE_SIZE * 4,  TILE_SIZE * 15),
+        Enemy(TILE_SIZE * 2,  TILE_SIZE * 2,  "x", TILE_SIZE * 1,  TILE_SIZE * 6, wall_rects),
+        Enemy(TILE_SIZE * 10, TILE_SIZE * 2,  "x", TILE_SIZE * 7,  TILE_SIZE * 17, wall_rects),
+        Enemy(TILE_SIZE * 17, TILE_SIZE * 4,  "y", TILE_SIZE * 1,  TILE_SIZE * 14, wall_rects),
+        Enemy(TILE_SIZE * 5,  TILE_SIZE * 10, "x", TILE_SIZE * 4,  TILE_SIZE * 15, wall_rects),
     ]
-    return player, bullets, enemies
+    score = 0
+    return player, bullets, enemies, score
 
 
 def main():
@@ -351,7 +379,8 @@ def main():
     tilemap    = Tilemap(TILE_MAP, TILE_SIZE)
     wall_rects = tilemap.get_wall_rects()
 
-    player, bullets, enemies = reset_game()
+    player, bullets, enemies, score = reset_game(wall_rects)
+    high_score = 0
     state = STATE_PLAYING
 
     running = True
@@ -366,7 +395,7 @@ def main():
                     running = False
                 # R to restart from game over or win screen
                 if event.key == pygame.K_r and state != STATE_PLAYING:
-                    player, bullets, enemies = reset_game()
+                    player, bullets, enemies, score = reset_game(wall_rects)
                     state = STATE_PLAYING
 
         # UPDATE — only when playing
@@ -391,9 +420,14 @@ def main():
                     if bullet.get_rect().colliderect(enemy.get_rect()):
                         bullet.active = False
                         enemy.alive   = False
+                        score += 100 # <- score goes up on kill
 
             bullets = [b for b in bullets if b.active]
             enemies = [e for e in enemies if e.alive]
+            
+            # Update high score in real time
+            if score > high_score:
+                high_score = score
 
             # Check state transitions
             if not player.alive:
@@ -413,9 +447,9 @@ def main():
         if state == STATE_GAME_OVER:
             draw_overlay(screen, "GAME OVER", "Press R to restart", RED)
         elif state == STATE_WIN:
-            draw_overlay(screen, "YOU WIN!", "Press R to play again", GREEN)
-
-        draw_hud(screen, player)
+            draw_overlay(screen, "YOU WIN!", "Press R to play again", GREEN, score=score)
+    
+        draw_hud(screen, player, score, high_score, len(enemies))
         
         pygame.display.flip()
 
