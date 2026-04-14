@@ -167,6 +167,12 @@ class Player:
 
 
 class Enemy:
+
+    # AI states
+    STATE_PATROL = "patrol"
+    STATE_CHASE = "chase"
+
+
     def __init__(self, x, y, patrol_axis, patrol_min, patrol_max):
         self.x = float(x)
         self.y = float(y)
@@ -179,7 +185,29 @@ class Enemy:
         self.direction   = 1
         self.alive       = True
 
-    def update(self, dt):
+        # AI
+        self.state = Enemy.STATE_PATROL
+        self.detect_radius = 180
+        self.chase_speed = ENEMY_SPEED * 1.6
+
+    def get_distance_to(self, player):
+        dx = (player.x + player.width // 2) - (self.x + self.width // 2)
+        dy = (player.y + player.height // 2) - (self.y + self.height // 2)
+        return (dx ** 2 + dy ** 2) ** 0.5, dx, dy
+    
+    def update(self, dt, player):
+        distance, dx, dy = self.get_distance_to(player)
+
+        # Switch states based on distance
+        if distance < self.detect_radius:
+            self.state = Enemy.STATE_CHASE
+        else:
+            self.state = Enemy.STATE_PATROL
+        if self.state == Enemy.STATE_CHASE:
+            self._chase(dt, dx, dy, distance)
+        else:
+            self._patrol(dt)
+
         if self.patrol_axis == "x":
             self.x += self.speed * self.direction * dt
             if self.x >= self.patrol_max:
@@ -197,10 +225,36 @@ class Enemy:
                 self.y = self.patrol_min
                 self.direction = 1
 
+    def _patrol(self, dt):
+        if self.patrol_axis == "x":
+            self.x += self.speed * self.direction * dt
+            if self.x >= self.patrol_max:
+                self.x = self.patrol_max
+                self.direction = -1
+            elif self.x <= self.patrol_min:
+                self.x = self.patrol_min
+                self.direction = 1
+        else:
+            self.y += self.speed * self.direction * dt 
+            if self.y >= self.patrol_max:
+                self.y = self.patrol_max
+                self.direction = -1
+            elif self.y <= self.patrol_min:
+                self.y = self.patrol_min
+                self.direction = 1
+
+    def _chase(self, dt, dx, dy, distance):
+        if distance == 0:
+            return
+        # Normalize the direction vector then apply chase speed
+        self.x += (dx / distance) * self.chase_speed * dt
+        self.y += (dy / distance) * self.chase_speed * dt
+
     def get_rect(self):
         return pygame.Rect(self.x, self.y, self.width, self.height)
 
     def draw(self, screen):
+        color = (255, 140, 0) if self.state == Enemy.STATE_CHASE else RED
         pygame.draw.rect(screen, RED, self.get_rect())
 
 
@@ -321,7 +375,7 @@ def main():
             player.update(dt)
 
             for enemy in enemies:
-                enemy.update(dt)
+                enemy.update(dt, player)
                 if enemy.get_rect().colliderect(player.get_rect()):
                     player.take_damage()
 
